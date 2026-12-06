@@ -75,8 +75,28 @@ jobs:
           }
           # MLFLOW_TRACKING_URI must reach the Service on its own port, not
           # the container port, once they're decoupled.
-          render | grep -q 'mlflow.default.svc.cluster.local:5000'
-          render --set service.port=80 | grep -q 'mlflow.default.svc.cluster.local:80'
+          render | grep -q 'mlflow.default.svc.cluster.local:5000"$'
+          render --set service.port=80 | grep -q 'mlflow.default.svc.cluster.local:80"$'
+          # The server registers its routes under server.staticPrefix.
+          render --set server.staticPrefix=/mlflow | grep -q 'mlflow.default.svc.cluster.local:5000/mlflow"$'
+          render --set server.staticPrefix=/mlflow/ | grep -q 'mlflow.default.svc.cluster.local:5000/mlflow"$'
+
+      - name: Render NetworkPolicy with garbage collection
+        run: |
+          render() {
+            helm template mlflow charts/ \
+              --set mlflow.backendStoreUri="sqlite:////tmp/mlflow.db" \
+              --set networkPolicy.enabled=true "$@" \
+              -s templates/networkpolicy.yaml
+          }
+          # The GC pods match the policy's podSelector and call the server.
+          if render | grep -q '^    - to:$'; then
+            echo "egress rule to the server must not render without garbage collection"
+            exit 1
+          fi
+          gc=$(render --set garbageCollection.enabled=true --set server.value_options.port=8080)
+          echo "$gc" | grep -A8 '^    - to:$' | grep -q '^              app.kubernetes.io/instance: mlflow$'
+          echo "$gc" | grep -A8 '^    - to:$' | grep -q '^          port: 8080$'
 
       - name: Render ServiceMonitor
         run: |
